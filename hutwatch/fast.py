@@ -54,7 +54,7 @@ def run(notifier: Notifier, test_alert: bool = False, schedule: str | None = Non
     beds_due = scope != "nuvolau"
     nuv_due = not only or "nuvolau" in only
     now = state.now()
-    dense = nuvolau.DENSE_START <= now < nuvolau.DENSE_END
+    dense = nuvolau.dense_until(now) if nuv_due else None
     if schedule or scope == "auto":
         if beds_due and _ran_within(beds.STATE_FILE, BACKUP_GAP_MIN):
             beds_due = False
@@ -66,13 +66,15 @@ def run(notifier: Notifier, test_alert: bool = False, schedule: str | None = Non
     rows = tracker.load_or_warn() if beds_due or nuv_due else []
     started = nuvolau.monotonic()
     any_nuv = nuvolau.run(notifier, rows=rows) if nuv_due else True
+    if nuv_due and any_nuv:
+        dense = nuvolau.dense_until(state.now())  # include notices first seen on this run
     any_beds = beds.run(notifier, only=only, rows=rows) if beds_due else True
     if dense and nuv_due and any_nuv and not only:
         # Use the same job, checkout and counters for all probes in the burst.
         elapsed = nuvolau.monotonic() - started
         if elapsed < 240:
             nuvolau.sleep(max(0, 60 - elapsed))
-            remaining = (nuvolau.DENSE_END - state.now()).total_seconds()
+            remaining = (dense - state.now()).total_seconds()
             span = min(remaining, 300 - (nuvolau.monotonic() - started))
             if span > 0:
                 nuvolau.dense(notifier, minutes=span / 60, rows=rows)

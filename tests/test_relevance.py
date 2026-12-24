@@ -39,6 +39,14 @@ class Eligibility(unittest.TestCase):
 
     def test_no_false_opening(self):
         for text in [
+            "Are bookings for 2027 open?", "When are bookings for 2027 open?",
+            "Bookings for 2027 open in January", "Bookings for July 2027 are open!",
+            "Bookings for June 2027 open in January", "Bookings for June 2027 open at 9 am",
+            "Bookings for June 25, 2027 are now open", "Bookings for June 25–30 2027 are open",
+            "Prenotazioni per giugno 2027 non sono ancora aperte",
+            "Bookings for 2027 are open only from next week", "Bookings are now open for winter 2026",
+            "Reservations for summer 2027 open later this month.",
+            "Reservations for summer 2027 open at the beginning of January",
             "2027 reservations: possible starting January 2027 on our website",
             "Apertura/Open: 20 giugno 2027", "Apertura prevista dal 20 giugno al 20 settembre 2027",
             "Bookings for 2027 not yet open", "Bookings for 2027 open soon",
@@ -57,6 +65,16 @@ class Eligibility(unittest.TestCase):
         ]:
             with self.subTest(text=text):
                 self.assertEqual(announcements.notices([text], JUN24, allow_open=True), [])
+
+    def test_undated_open_requires_current_booking_statement(self):
+        for text in ["Prenotazioni 2027: aperte!", "Bookings for June 2027 are now open.",
+                     "Bookings are now open for 20-30 June 2027", "2027 reservations: now available on our website",
+                     "Reservations for June 20–30 2027 are now open", "Prenotazioni per il 24 giugno 2027 aperte",
+                     "We are now taking summer 2027 bookings", "2027 reservations: now open",
+                     "Sono aperte le prenotazioni per la stagione 2027"]:
+            with self.subTest(text=text):
+                self.assertEqual([n.day for n in announcements.notices([text], JUN24, allow_open=True)], ["open"])
+                self.assertEqual(announcements.notices([text], JUN24, allow_open=False), [])
 
     def test_bilingual_dedupe_then_retry(self):
         r, st = Recorder(), {}

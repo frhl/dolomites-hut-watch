@@ -40,15 +40,19 @@ the Mac via launchd (`scripts/install_launchd.sh`), only while it is awake and o
 
 ## Rifugio Nuvolau · candidate nights of 24 and 23 June 2027
 
-The English booking form must contain the VikBooking search inputs. The June
-calendar must return the expected room IDs, internally consistent capacities and
-the requested night. Count available beds across the dorms. A form alone never
-triggers an alert. A disabled form blocks inventory alerts even if calendar cells
-show free beds. A recognised maintenance notice leaves availability unknown.
+Look for the VikBooking search action and both date inputs in the same form.
+Try the Italian form if the English view is unreadable. The June calendar must
+return the expected room IDs, internally consistent capacities and the requested
+night. Count beds across dorms. A **BEDS** alert requires an enabled search and
+at least two beds. A disabled form blocks inventory alerts even if calendar cells
+show free beds. A maintenance notice alone leaves availability unknown.
 
-The Italian and English homepages and the Italian booking page are checked for a
-specific booking release date. Matching translations are combined. A published
-release date is separate from bed availability.
+Check the Italian and English homepages, booking information and fetched forms
+for specific release dates and explicit 2027 opening announcements. Combine
+translations. The **Check Nuvolau** prompt covers an opening announcement or
+a strong signal from only one working view (newly active search or two beds
+on the requested night). Keep a separate delivery record for the bed alert.
+No prompt follows a confirmed bed alert or a current count below two.
 
 ## Night of 28 June 2027
 

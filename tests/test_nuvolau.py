@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from hutwatch import detect, fast, http, nuvolau, tracker, state
+from hutwatch import detect, fast, http, nuvolau, plan, tracker, state
 from tests.test_engine_nuvolau import FORM_ON, FORM_OFF, JUNE_CLOSED, JUNE_BEDS, resp
 
 T0 = dt.datetime(2027, 1, 10, 8, 0, tzinfo=dt.timezone.utc)
@@ -93,7 +93,10 @@ class Runner(unittest.TestCase):
         self.calls.append(url)
         if url == PAGE:
             return resp(body=("<p>" + self.text + "</p>" + "x"*80).encode())
-        result = self.form if url == nuvolau.HUT.booking_url else self.month
+        if url == nuvolau.IT_FORM:
+            result = getattr(self, "italian", self.form)
+        else:
+            result = self.form if url == nuvolau.HUT.booking_url else self.month
         if isinstance(result, Exception):
             raise result
         return result
@@ -104,19 +107,88 @@ class Runner(unittest.TestCase):
         nuvolau.run(r, rows=self.rows)
         return r.pushes
 
-    def test_closed_live_full_single_bed_and_unreadable_all_quiet(self):
+    def test_closed_full_single_bed_and_outage_after_full_all_quiet(self):
         self.assertEqual(self.step(), [])
         self.form = FORM_ON()
         self.assertEqual(self.step(), [])
         self.month = JUNE_BEDS()
         self.rows = [tracker.Row(dt.date(2027, 6, 24), "Hotel", "Booked", None, None)]
         self.assertEqual(self.step(), [])  # 23rd has a single bed
-        self.rows = []
         self.month = http.FetchError("HTTP 503")
         for _ in range(4):
             self.assertEqual(self.step(), [])
+        self.rows = []
         self.month = JUNE_BEDS()
         self.form = FORM_OFF()
+        self.assertEqual(self.step(), [])
+
+    def test_one_manual_check_then_independent_beds_in_dense_and_normal(self):
+        self.assertEqual(self.step(), [])
+        self.form, self.month = FORM_ON(), http.FetchError("HTTP 503")
+        r = Recorder()
+        nuvolau.dense(r, minutes=3, rows=[])
+        self.assertEqual([p[0] for p in r.pushes], ["Check Nuvolau · 24 Jun 2027"])
+        self.assertIn("unverified", r.pushes[0][3])
+        self.assertEqual(r.pushes[0][2], nuvolau.HUT.booking_url)
+        self.text = "Reservations for summer 2027 are now open!"
+        self.assertEqual(self.step(), [])
+        self.month = JUNE_BEDS()
+        self.assertEqual([p[0] for p in self.step()], ["BEDS: Rifugio Nuvolau 24 Jun 2027"])
+        self.assertEqual(self.step(), [])
+
+    def test_two_beds_with_unrecognised_form_then_recovery(self):
+        self.form = resp(body=b"<h1>New booking system</h1>")
+        self.assertEqual(self.step(), [])
+        self.month = JUNE_BEDS()
+        alert, = self.step()
+        self.assertEqual(alert[0], "Check Nuvolau · 24 Jun 2027")
+        self.assertEqual(alert[2], nuvolau.BOOKING_INFO)
+        self.assertIn("calendar shows space for two", alert[3])
+        self.assertEqual(self.step(), [])
+        self.form = FORM_ON()
+        self.assertEqual([p[0] for p in self.step()], ["BEDS: Rifugio Nuvolau 24 Jun 2027"])
+
+    def test_fallback_to_italian_when_english_breaks(self):
+        self.form, self.italian, self.month = http.FetchError("timeout"), FORM_ON(), JUNE_BEDS()
+        alert, = self.step()
+        self.assertEqual(alert[0], "BEDS: Rifugio Nuvolau 24 Jun 2027")
+        self.assertEqual(alert[2], nuvolau.IT_FORM)
+        self.assertEqual(self.calls.count(nuvolau.IT_FORM), 1)
+        self.form = FORM_ON()
+        self.assertEqual(self.step(), [])
+        self.assertEqual(self.calls.count(nuvolau.IT_FORM), 1)
+
+    def test_official_open_notice_has_shared_dedupe_and_retry(self):
+        self.text = "Prenotazioni 2027: sono aperte!"
+        r = Recorder()
+        with mock.patch.object(plan, "announcements", False):
+            self.assertEqual(self.step(), [])
+        with mock.patch.object(r, "ntfy", return_value=False) as failing:
+            self.step(r)
+            self.assertEqual(failing.call_count, 1)
+        alert, = self.step()
+        self.assertEqual(alert[0], "Check Nuvolau · 24 Jun 2027")
+        self.assertIn("unverified", alert[3])
+        self.assertIn(self.text, alert[3])
+        self.text = "Bookings for June 2027 are now open."
+        self.assertEqual(self.step(), [])
+        self.form, self.month = FORM_ON(), http.FetchError("timeout")
+        self.assertEqual(self.step(), [])
+
+    def test_replacement_notice_on_form_itself(self):
+        self.form = resp(body=b"<h1>Bookings for 2027 are now open!</h1>")
+        alert, = self.step()
+        self.assertEqual(alert[0], "Check Nuvolau · 24 Jun 2027")
+        self.assertEqual(alert[2], nuvolau.HUT.booking_url)
+        self.assertEqual(self.calls.count(nuvolau.HUT.booking_url), 1)
+
+    def test_open_statement_with_known_full_or_after_beds_stays_quiet(self):
+        self.form = FORM_ON()
+        self.text = "Bookings for summer 2027 are open!"
+        self.assertEqual(self.step(), [])
+        self.month = JUNE_BEDS()
+        self.assertEqual([p[0] for p in self.step()], ["BEDS: Rifugio Nuvolau 24 Jun 2027"])
+        self.month = http.FetchError("timeout")
         self.assertEqual(self.step(), [])
 
     def test_maintenance_then_recovery(self):
@@ -125,7 +197,8 @@ class Runner(unittest.TestCase):
         self.calls.clear()
         for _ in range(4):
             self.assertEqual(self.step(), [])
-        self.assertEqual(len(self.calls), 8)
+        for url in (nuvolau.HUT.booking_url, nuvolau.IT_FORM, nuvolau.HUT.params["availability_url"], PAGE):
+            self.assertEqual(self.calls.count(url), 4)
         st = state.load(nuvolau.STATE_FILE)
         self.assertIsNone(st["opening"]["form_enabled"])
         for rec in st["entries"].values():
@@ -211,6 +284,20 @@ class Runner(unittest.TestCase):
         self.assertEqual(self.calls.count(nuvolau.HUT.booking_url), 8)
         self.assertEqual([p[0] for p in r.pushes], ["BEDS: Rifugio Nuvolau 24 Jun 2027"])
         self.assertEqual(self.step(), [])
+
+    def test_timed_january_release_enables_minute_checks_immediately(self):
+        self.assertIsNone(nuvolau.dense_until(T0))
+        self.text = "Prenotazioni 2027 dal 10 gennaio alle ore 9:05"
+        r = Recorder()
+        with mock.patch.object(fast.tracker, "load_or_warn", return_value=[]):
+            fast.run(r, scope="nuvolau", schedule="")
+        self.assertEqual(self.calls.count(nuvolau.HUT.booking_url), 5)
+        self.assertEqual(self.calls.count(PAGE), 1)
+        self.assertEqual([p[0] for p in r.pushes], ["Nuvolau booking date · 2027-01-10 at 09:05"])
+        end = T0 + dt.timedelta(minutes=25)
+        self.assertEqual(nuvolau.dense_until(T0 - dt.timedelta(minutes=5)), end)
+        self.assertIsNone(nuvolau.dense_until(T0 - dt.timedelta(minutes=6)))
+        self.assertIsNone(nuvolau.dense_until(end))
 
 
 class FastTicks(unittest.TestCase):

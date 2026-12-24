@@ -17,10 +17,10 @@ _RELEASE = re.compile(
     r"\b(?:open(?:ing|s)?|start(?:ing|s)?|from|begin(?:s|ning)?|available from|as of|"
     r"apert\w*|aprir\w*|iniz\w*|dal|dalle|a partire|il|data|scriveteci|ab|offnung)\b", re.I)
 _NOW = re.compile(
-    r"\b(?:bookings?|reservations?)\s+(?:(?:for |summer |season |the |2027 |are |is |now )*)open\b"
-    r"|\b(?:now accepting|now taking|we are accepting)\s+(?:2027\s+)?(?:bookings|reservations)"
-    r"|\bprenotazioni\s+(?:(?:per |la |stagione |estiva |2027 |sono |già |ora )*)aperte\b"
-    r"|\baperte le prenotazioni\b", re.I)
+    r"\b(?:bookings?|reservations?)\s+(?:for |summer |season |the |2027 |are |is |now )*(?:open|now available)\b"
+    r"|\b(?:now accepting|now taking|we are accepting|we have opened)\s+(?:summer |2027 )*(?:bookings|reservations)"
+    r"|\bprenotazioni\s+(?:per |la |il |stagione |estiva |2027 |sono |già |ora |finalmente )*(?:aperte|ora disponibili)\b"
+    r"|\b(?:aperte|apriamo|abbiamo aperto) le prenotazioni\b", re.I)
 _MONTHS = (
     "january|gennaio|januar|jänner|jan", "february|febbraio|februar|feb", "march|marzo|märz|mar",
     "april|aprile|apr", "may|maggio|mai", "june|giugno|juni|jun", "july|luglio|juli|jul",
@@ -72,8 +72,31 @@ def _month(m: re.Match) -> int:
     return _NUM[(m["month"] or m["mo"]).casefold()]
 
 
+def _open_now(text: str, night: dt.date) -> bool:
+    if not detect.YEAR_2027.search(text) or detect.NEGATIVE.search(text):
+        return False
+    # A named stay month is useful ("bookings for June are open"). A named
+    # release month ("bookings open in January") is not an opening today.
+    if re.search(r"\b(?:will|soon|later|tomorrow|next|coming|starting|from|dal|dalle|in seguito|domani"
+                 r"|prossimamente|2026|closed|chiuse|not|non|if|when|quando|until|expected|planned"
+                 r"|previst\w*|possible|possibile|saranno|ancora|a partire)\b", text, re.I) or "?" in text or _clock(text):
+        return False
+    month = rf"(?:{_MONTHS[night.month-1]})"
+    days = rf"{_DAY}(?:\s*(?:-|–|—|to|through|al|bis)\s*{_DAY})?"
+    stay = re.search(rf"\b(?:for|per)\s+(?:il mese di |the month of |il |stays? )?"
+                     rf"(?:{days}\s+{month}|{month}(?:\s+{days})?)\b", text, re.I)
+    if stay:
+        bounds = [int(x) for x in re.findall(r"\d+", stay[0])]
+        if bounds and not bounds[0] <= night.day <= bounds[-1]:
+            return False
+        text = text[:stay.start()] + text[stay.end():]
+    if _DATE.search(text) or re.search(rf"\b{_M}\b", text, re.I):
+        return False
+    return bool(_NOW.search(re.sub(r"[\s:–—,-]+", " ", text)))
+
+
 def notices(sentences: list[str], night: dt.date, *, allow_open: bool) -> list[Notice]:
-    """Parse explicit opening dates. A general opening is useful only for manual-booking huts."""
+    """Parse release dates and explicit statements that 2027 bookings are open."""
     today = state.today_rome()
     out = []
     for i, text in enumerate(sentences):
@@ -94,6 +117,9 @@ def notices(sentences: list[str], night: dt.date, *, allow_open: bool) -> list[N
         if re.search(r"\b(?:not open on|will not open|cancelled|annullat\w*)\b", text, re.I):
             continue
         if re.search(r"\b20(?:2[0-5]|2[89]|[3-9]\d)\b", text):
+            continue
+        if allow_open and _open_now(text, night):
+            out.append(Notice("open", "", text))
             continue
         # "20–30 June: bookings open 1 February" lists the stay first.
         dates = list(_DATE.finditer(text))
@@ -132,15 +158,11 @@ def notices(sentences: list[str], night: dt.date, *, allow_open: bool) -> list[N
             if re.search(r"\b2026\b", text) and not (release.year == 2026 and detect.YEAR_2027.search(text)):
                 continue
             out.append(Notice(release.isoformat(), _clock(text[m.end():]), text))
-        elif (allow_open and detect.YEAR_2027.search(text) and not detect.NEGATIVE.search(text)
-              and _NOW.search(text) and not re.search(
-                  rf"\b(?:will|soon|later|tomorrow|next|coming|starting|from|dal|dalle|in seguito|domani|prossimamente|{_M}|2026|closed|chiuse)\b", text, re.I)):
-            out.append(Notice("open", "", text))
     return out
 
 
 def send(st: dict, notifier, name: str, night: dt.date, candidates: list[tuple[Notice, str]],
-         *, extra_actions=None, suppress=False) -> None:
+         *, extra_actions=None, suppress=False, open_title=None) -> None:
     """Coalesce translations, enrich a date when its time appears and retry failed pushes."""
     if not plan.announcements:
         return
@@ -154,7 +176,7 @@ def send(st: dict, notifier, name: str, night: dt.date, candidates: list[tuple[N
         if key in seen and (not notice.time or seen[key]["time"] == notice.time):
             continue
         if day == "open":
-            title = f"{name} is accepting booking requests"
+            title = open_title or f"{name} is accepting booking requests"
         else:
             title = f"{name} booking date · {day}" + (f" at {notice.time}" if notice.time else "")
         message = f"For {night:%d %b %Y}, 2 guests. Availability unverified.\n{notice.text[:400]}"

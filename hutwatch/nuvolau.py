@@ -1,10 +1,11 @@
-"""Nuvolau watch. Only exact-night inventory and concrete release dates reach the phone."""
+"""Nuvolau inventory, release dates and a one-time request for manual verification."""
 
 from __future__ import annotations
 
 import datetime as dt
 import importlib
 import time
+from dataclasses import replace
 
 from . import announcements, beds, detect, http, state, tracker
 from .beds_config import GUESTS, BedHut, BedNight
@@ -24,6 +25,8 @@ HUT = Hut(id="nuvolau", name="Rifugio Nuvolau", engine="nuvolau",
                   "probe_month": "2027-06"},
           phone="+39 0436 867938", email="info@rifugionuvolau.it")
 ALIASES = ["Nuvolau"]
+IT_FORM = "https://rifugionuvolau.it/modulo-di-prenotazione/"
+BOOKING_INFO = "https://rifugionuvolau.it/en/booking/"
 NIGHTS = [BedNight(dt.date(2027, 6, 24), [BedHut(HUT, ALIASES)]),
           BedNight(dt.date(2027, 6, 23), [BedHut(HUT, ALIASES)])]
 # Homepages carry the "Prenotazioni 2027" block and the embedded Instagram feed (where
@@ -33,6 +36,7 @@ ANNOUNCE_PAGES: list[str] = [
     "https://rifugionuvolau.it/",
     "https://rifugionuvolau.it/en/",
     "https://rifugionuvolau.it/dormire/",
+    BOOKING_INFO,
 ]
 
 sleep = time.sleep  # patched in tests
@@ -60,17 +64,21 @@ def _memo_fetch():
     return fetch
 
 
-def check_announcements(st: dict, notifier: Notifier, summary: list[str], night: dt.date,
-                        suppress: bool) -> None:
+def check_announcements(st: dict, fetch, summary: list[str], night: dt.date) -> list[tuple[announcements.Notice, str]]:
     pages = st.setdefault("pages", {})
     candidates = []
-    for url in ANNOUNCE_PAGES:
+    # Inspect the form pages we already requested, including any notice that
+    # replaced the search form. Never fetch the same URL twice in a run.
+    urls = [*ANNOUNCE_PAGES, HUT.booking_url]
+    if st["opening"]["tried_italian"]:
+        urls.append(IT_FORM)
+    for url in urls:
         rec = pages.setdefault(url, {})
         try:
-            ex = extract(http.request("GET", url).text())
-            if len(ex.text) < 50:
+            ex = extract(fetch("GET", url).text())
+            notices = announcements.notices(ex.sentences, night, allow_open=True)
+            if not notices and len(ex.text) < 50 and url in ANNOUNCE_PAGES:
                 raise http.FetchError("page returned almost no text")
-            notices = announcements.notices(ex.sentences, night, allow_open=False)
         except Exception as e:
             rec.update(consecutive_failures=rec.get("consecutive_failures", 0) + 1, last_error=str(e)[:500])
             summary.append(f"announce {url}: ERROR {e}")
@@ -82,26 +90,56 @@ def check_announcements(st: dict, notifier: Notifier, summary: list[str], night:
         candidates.extend((n, url) for n in notices)
         summary.append(f"announce {url}: ok, {len(notices)} booking notices")
         plog(f"checked Nuvolau page {url}: ok")
-    announcements.send(st, notifier, "Nuvolau", night, candidates, suppress=suppress)
+    return candidates
 
 
-def check_opening(st: dict, fetch) -> None:
-    """Diagnostic only. A working search form says nothing about a specific stay."""
+def check_opening(st: dict, fetch) -> Hut:
+    """Use the Italian booking form if the English view cannot be checked."""
     rec = st.setdefault("opening", {})
-    try:
-        form = _engine().fetch_form(fetch, _engine()._params(HUT))
-    except Exception as e:
-        rec.pop("last_detail", None)
-        rec.update(consecutive_failures=rec.get("consecutive_failures", 0) + 1,
-                   last_error=str(e)[:500], form_enabled=None, failure_alerted=False)
-        plog(f"checked Nuvolau booking form: FAIL ({reason(e)})")
-    else:
-        rec.update(consecutive_failures=0, failure_alerted=False, last_error=None,
+    alternative = replace(HUT, booking_url=IT_FORM, params={**HUT.params, "form_url": IT_FORM})
+    for hut in (HUT, alternative):
+        rec["tried_italian"] = hut is alternative
+        try:
+            form = _engine().fetch_form(fetch, _engine()._params(hut))
+        except Exception as e:
+            if hut is HUT:
+                rec.pop("last_detail", None)
+                rec.update(consecutive_failures=rec.get("consecutive_failures", 0) + 1,
+                           last_error=str(e)[:500], form_enabled=None, form_url=None, failure_alerted=False)
+            else:
+                plog(f"checked Nuvolau booking form: FAIL ({reason(e)})")
+            continue
+        rec.update(consecutive_failures=0, failure_alerted=False, last_error=None, form_url=hut.booking_url,
                    form_enabled=form.enabled, last_detail="Search form enabled" if form.enabled else form.message)
         plog("checked Nuvolau booking form: ok")
+        return hut
+    return HUT
 
 
-# ---------------- dense probe around 1 February ----------------
+def manual_check(st: dict, fetch, night: dt.date) -> tuple[announcements.Notice, str] | None:
+    """A positive signal on one side of the check. Never claim bookable beds."""
+    rec = st["entries"].get(f"{night}/{HUT.id}", {})
+    if rec.get("status") != Status.UNKNOWN.value:
+        return None
+    opening = st["opening"]
+    if opening["form_enabled"]:
+        if rec.get("last_known_status") == Status.FULL.value:
+            return None  # a calendar outage after a known live search isn't an opening
+        note = "The date search form is active, but I couldn't read the calendar. Check the hut now."
+        return announcements.Notice("open", "", note), opening["form_url"]
+    # The form could have been replaced entirely. A readable calendar can
+    # independently show beds, but the normal BEDS alert still needs both.
+    try:
+        month = _engine().fetch_month(fetch, _engine()._params(HUT), night.year, night.month)
+        if (month.free_total(night) or 0) >= GUESTS:
+            note = "The calendar shows space for two, but I couldn't verify the form. Check the hut now."
+            return announcements.Notice("open", "", note), BOOKING_INFO
+    except http.FetchError:
+        pass
+    return None
+
+
+# ---------------- dense probes around releases ----------------
 
 DENSE_START = dt.datetime(2027, 1, 31, 21, 0, tzinfo=dt.timezone.utc)   # 22:00 Rome
 DENSE_END = dt.datetime(2027, 2, 3, 0, 0, tzinfo=dt.timezone.utc)       # 01:00 Rome, 3 Feb
@@ -109,14 +147,32 @@ DENSE_INTERVAL_S = 60
 monotonic = time.monotonic  # patched in tests
 
 
+def dense_until(now: dt.datetime) -> dt.datetime | None:
+    """Include announced release times, interpreted in the hut's local timezone."""
+    end = DENSE_END if DENSE_START <= now < DENSE_END else None
+    for key, notice in state.load(STATE_FILE).get("notices", {}).items():
+        if not notice.get("time") or "/Nuvolau/" not in key:
+            continue
+        day = key.rsplit("/", 1)[-1]
+        try:
+            release = dt.datetime.fromisoformat(f"{day}T{notice['time']}").replace(tzinfo=state.ROME)
+        except ValueError:
+            continue
+        until = release + dt.timedelta(minutes=20)
+        if release - dt.timedelta(minutes=10) <= now < until:
+            end = max(end or until, until)
+    return end
+
+
 def dense(notifier: Notifier, minutes: float | None = None, rows=...) -> int:
     """Bounded burst using the normal dated checks and their shared notification state."""
     now = state.now()
     if minutes is None:
-        if not DENSE_START <= now < DENSE_END:
+        until = dense_until(now)
+        if not until:
             plog("checked Nuvolau booking form: not in the dense window, nothing to do")
             return 0
-        minutes = (DENSE_END - now).total_seconds() / 60
+        minutes = (until - now).total_seconds() / 60
     end = monotonic() + min(minutes, 5) * 60
     while True:
         start = monotonic()
@@ -140,22 +196,29 @@ def run(notifier: Notifier, rows=..., *, inventory_only=False) -> bool:
         return False
     st = state.load(STATE_FILE)
     fetch = _memo_fetch()
-    check_opening(st, fetch)
+    hut = check_opening(st, fetch)
     table = list(beds.TABLE_HEAD)
     entries = st.setdefault("entries", {})
     now = state.now()
     for n in active:
         bh = n.huts[0]
-        beds.process_hut(entries, bh.hut, n.night, beds.hut_phone(rows, n.night, bh),
-                         lambda n=n: _engine().check(HUT, n.night, GUESTS, fetch),
+        beds.process_hut(entries, hut, n.night, beds.hut_phone(rows, n.night, bh),
+                         lambda n=n: _engine().check(hut, n.night, GUESTS, fetch),
                          notifier, now, table)
     live = {f"{n.night}/{HUT.id}" for n in active}
     for k in list(entries):
         if k not in live:
             entries.pop(k)
-    if not inventory_only:
-        found = any(e.get("status") == Status.AVAILABLE.value for e in entries.values())
-        check_announcements(st, notifier, summary, active[0].night, suppress=found)
+    night = active[0].night
+    found = any(e.get("status") == Status.AVAILABLE.value for e in entries.values())
+    candidates = [] if inventory_only else check_announcements(st, fetch, summary, night)
+    rec = entries.get(f"{night}/{HUT.id}", {})
+    if rec.get("last_alert") or rec.get("status") == Status.FULL.value or rec.get("alert_pending"):
+        candidates = [(n, url) for n, url in candidates if n.day != "open"]
+    elif not found and (signal := manual_check(st, fetch, night)):
+        candidates.append(signal)
+    announcements.send(st, notifier, "Nuvolau", night, candidates, suppress=found,
+                       open_title=f"Check Nuvolau · {night:%d %b %Y}")
     st["last_run"] = state.iso(now)
     state.save(STATE_FILE, st)
     beds.write_summary("Nuvolau", summary + [""] + table)

@@ -10,6 +10,7 @@ FULL for 2 but AVAILABLE for 1).
 from __future__ import annotations
 
 import datetime as dt
+import re
 import unittest
 from pathlib import Path
 
@@ -216,6 +217,35 @@ class RealInSeasonData(RequestShape):
 
 
 class Errors(unittest.TestCase):
+    def test_theme_and_attribute_order_changes(self):
+        body = FORM_ON().body.replace(b'wrap plugin-container', b'new-container').replace(
+            b'vbdivsearch vbo-search-mainview', b'modern-search')
+        calendar = re.sub(rb'(data-units-booked="\d+") (data-units-left="\d+")',
+                          rb"\2 title='Beds' \1", JUNE_BEDS().body)
+        calendar = calendar.replace(b'<td class=', b"<td tabindex='0' class=").replace(b'"', b"'")
+        for day, expected in ((JUN23, Status.FULL), (JUN24, Status.AVAILABLE)):
+            f = FakeFetch(resp(body=body), resp(body=calendar))
+            self.assertEqual(engine.check(HUT, day, 2, f).status, expected)
+
+    def test_forms_must_be_visible_and_complete(self):
+        fields = "<input name='checkindate'><input name='checkoutdate'><input value='search' name='task'>"
+        form = f"<form>{fields}</form>"
+        self.assertTrue(engine.parse_form(form).enabled)
+        self.assertFalse(engine.parse_form(FORM_OFF().text() + form).enabled)
+        for bad in [f"<template>{form}</template>", f"<script>{form}</script>", f"<div hidden>{form}</div>",
+                    f"<form style='display: none'>{fields}</form>", f"<fieldset disabled>{form}</fieldset>",
+                    form.replace("name='checkindate'", "disabled name='checkindate'"),
+                    form.replace("name='checkoutdate'", "style='display:none' name='checkoutdate'"),
+                    form.replace("name='checkindate'", "type='hidden' name='checkindate'"),
+                    form.replace("><input value=", "></form><form><input value="), form[:-7]]:
+            with self.subTest(bad=bad), self.assertRaises(FetchError):
+                engine.parse_form(bad)
+
+    def test_missing_count_does_not_turn_partial_into_full(self):
+        body = JUNE_BEDS().body.replace(b'data-units-left="2"', b'aria-label="2"')
+        with self.assertRaises(FetchError):
+            engine.check(HUT, JUN24, 2, FakeFetch(FORM_ON(), resp(body=body)))
+
     def test_calendar_maintenance_is_unknown(self):
         page = "<h1>Torna a visitarci tra qualche minuto, sto lavorando per migliorare il sistema</h1>"
         with self.assertRaisesRegex(FetchError, "maintenance"):

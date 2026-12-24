@@ -48,10 +48,11 @@ import datetime as dt
 import html
 import re
 from dataclasses import dataclass, field
+from html.parser import HTMLParser
 from typing import Any
 
 from hutwatch.engines.base import CheckResult, Hut, Status
-from hutwatch.extract import extract
+from hutwatch.extract import SKIP_TAGS, extract
 from hutwatch.http import Fetch, FetchError
 
 DEFAULTS: dict[str, Any] = {
@@ -64,15 +65,9 @@ DEFAULTS: dict[str, Any] = {
 }
 
 _CONTAINER_RE = re.compile(r'<div\s+class="wrap\s+plugin-container"\s*>', re.I)
-_SEARCH_VIEW_RE = re.compile(r'class="vbdivsearch\s+vbo-search-mainview', re.I)
-_ROOM_SPLIT_RE = re.compile(r'<div\s+class="vbo-availability-room-container"\s*>', re.I)
+_ROOM_SPLIT_RE = re.compile(r"""<div\b[^>]*\sclass=["'][^"']*\bvbo-availability-room-container\b[^"']*["'][^>]*>""", re.I)
 _H4_RE = re.compile(r"<h4>(.*?)</h4>", re.S | re.I)
-_TABLE_RE = re.compile(r'<table\b[^>]*\bid="vbo-av-table-(\d+)"[^>]*>(.*?)</table>', re.S | re.I)
-_CELL_RE = re.compile(
-    r'<td\s+class="([^"]*)"\s+data-cell-date="([^"]*)"\s+data-cell-ts="(\d+)"\s*>(.*?)</td>',
-    re.S | re.I,
-)
-_UNITS_RE = re.compile(r'data-units-booked="(\d+)"\s+data-units-left="(-?\d+)"')
+_TABLE_RE = re.compile(r"""<table\b[^>]*\sid=["']vbo-av-table-(\d+)["'][^>]*>(.*?)</table>""", re.S | re.I)
 
 
 def _clean(fragment: str) -> str:
@@ -101,30 +96,60 @@ class FormState:
     message: str = ""  # the disabled-booking message, when disabled
 
 
+class _Search(HTMLParser):
+    """Look for the three VikBooking controls in one usable form, independent of CSS."""
+    def __init__(self):
+        super().__init__()
+        self.blocked = []
+        self.fields = None
+        self.enabled = False
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag in {"area", "base", "br", "col", "embed", "hr", "img", "link", "meta", "source", "track", "wbr"}:
+            return
+        hidden = ("hidden" in a or a.get("aria-hidden") == "true"
+                  or re.search(r"(?:display\s*:\s*none|visibility\s*:\s*hidden)", a.get("style") or "", re.I))
+        if tag != "input" and (tag in SKIP_TAGS or tag in self.blocked or hidden or "disabled" in a):
+            self.blocked.append(tag)
+        if self.blocked:
+            return
+        if tag == "form":
+            self.fields = set()
+        if tag == "input" and self.fields is not None and "disabled" not in a:
+            name = a.get("name")
+            if name == "task" and a.get("value") == "search":
+                self.fields.add(name)
+            if name in ("checkindate", "checkoutdate") and (a.get("type") or "").lower() != "hidden" and not hidden:
+                self.fields.add(name)
+
+    def handle_endtag(self, tag):
+        if self.blocked:
+            if self.blocked[-1] == tag:
+                self.blocked.pop()
+        elif tag == "form":
+            if self.fields == {"task", "checkindate", "checkoutdate"}:
+                self.enabled = True
+            self.fields = None
+
+
 def parse_form(text: str) -> FormState:
     """VikBooking search-view page -> enabled / disabled(message). FetchError otherwise."""
+    _check_maintenance(text)
     m = _CONTAINER_RE.search(text)
-    if not m:
-        _check_maintenance(text)
-        raise FetchError("nuvolau: no VikBooking <div class=\"wrap plugin-container\"> on form page")
-    rest = text[m.end():]
-    view = _SEARCH_VIEW_RE.search(rest)
-    if view:
-        form = re.search(r"<form\b[^>]*>(.*?)</form>", rest[view.end():], re.I | re.S)
-        if form and all(re.search(rf"""\bname=["']{field}["']""", form[1], re.I)
-                        for field in ("checkindate", "checkoutdate")) and re.search(
-                r"""<input\b(?=[^>]*\bname=["']task["'])(?=[^>]*\bvalue=["']search["'])[^>]*>""",
-                form[1], re.I):
-            return FormState(True)
-        raise FetchError("nuvolau: incomplete booking search form")
-    inner = rest.split("</div>", 1)[0]
-    if re.search(r"<(form|input|select|script)\b", inner, re.I):
-        raise FetchError("nuvolau: form page has a plugin container that is neither the "
-                         "search view nor a plain disabled message")
-    msg = _clean(inner)
-    if not re.search(r"\b(closed|disabled|unavailable|chius\w*|not (?:yet )?(?:open|available))\b", msg, re.I):
-        raise FetchError("nuvolau: unrecognised booking message")
-    return FormState(False, msg)
+    if m:
+        # A plain disabled message in the main view outweighs a sidebar widget.
+        inner = text[m.end():].split("</div>", 1)[0]
+        if not re.search(r"<(form|input|select|script|div)\b", inner, re.I):
+            msg = _clean(inner)
+            if re.search(r"\b(closed|disabled|unavailable|chius\w*|not (?:yet )?(?:open|available))\b", msg, re.I):
+                return FormState(False, msg)
+    search = _Search()
+    search.feed(text)
+    search.close()
+    if search.enabled:
+        return FormState(True)
+    raise FetchError("nuvolau: no complete booking search form or disabled message")
 
 
 # --- availability calendar ----------------------------------------------------------
@@ -152,6 +177,10 @@ class Room:
             if (c.left > 0) != ("vbo-partially-cell" in c.classes):
                 return None
             return c.left
+        if "vbo-partially-cell" in c.classes:
+            return None  # missing counts
+        if "vbo-free-cell" in c.classes and "vbo-occupied-cell" in c.classes:
+            return None
         if "vbo-free-cell" in c.classes:
             return self.units
         if "vbo-occupied-cell" in c.classes:
@@ -202,6 +231,36 @@ def _parse_date(s: str, order: str) -> dt.date:
         raise FetchError(f"nuvolau: bad data-cell-date {s!r}: {e}") from e
 
 
+class _Days(HTMLParser):
+    """Read calendar attributes by name. Incomplete counts must never become zero."""
+    def __init__(self, room: Room, order: str):
+        super().__init__()
+        self.room, self.order = room, order
+        self.cell = None
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag == "td":
+            self.cell = None
+            if "data-cell-date" not in a:
+                return
+            day = _parse_date(a["data-cell-date"] or "", self.order)
+            if day in self.room.cells:
+                raise FetchError("nuvolau: duplicate night in a room")
+            self.cell = Cell((a.get("class") or "").split(), None, None)
+            self.room.cells[day] = self.cell
+        if self.cell and ("data-units-left" in a or "data-units-booked" in a):
+            booked, left = a.get("data-units-booked"), a.get("data-units-left")
+            if (self.cell.left is not None or not (booked or "").isdigit()
+                    or not re.fullmatch(r"-?\d+", left or "")):
+                raise FetchError("nuvolau: incomplete or conflicting calendar counts")
+            self.cell.booked, self.cell.left = int(booked), int(left)
+
+    def handle_endtag(self, tag):
+        if tag == "td":
+            self.cell = None
+
+
 def parse_month(text: str, room_units: dict | None = None, date_order: str = "dmy") -> Month:
     """Availability view -> Month. Raises FetchError if the page isn't recognisable."""
     room_units = {str(k): int(v) for k, v in (room_units or {}).items()}
@@ -212,16 +271,10 @@ def parse_month(text: str, room_units: dict | None = None, date_order: str = "dm
             continue
         hm = _H4_RE.search(chunk[: tm.start()])
         room = Room(id=int(tm.group(1)), name=_clean(hm.group(1)) if hm else f"room {tm.group(1)}")
-        seen_units: list[int] = []
-        for cls, date_s, _ts, inner in _CELL_RE.findall(tm.group(2)):
-            um = _UNITS_RE.search(inner)
-            booked, left = (int(um.group(1)), int(um.group(2))) if um else (None, None)
-            if um:
-                seen_units.append(booked + left)
-            day = _parse_date(date_s, date_order)
-            if day in room.cells:
-                raise FetchError("nuvolau: duplicate night in a room")
-            room.cells[day] = Cell(cls.split(), booked, left)
+        days = _Days(room, date_order)
+        days.feed(tm.group(2))
+        days.close()
+        seen_units = [c.booked + c.left for c in room.cells.values() if c.left is not None]
         if not room.cells:
             raise FetchError(f"nuvolau: availability table for room {room.id} has no day cells")
         expected = room_units.get(str(room.id))

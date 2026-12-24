@@ -13,12 +13,17 @@ and the [public health snapshot](STATUS.md).
 - A **booking date** gives a specific release day published by a hut. It includes
   the source text and does not promise beds. For huts handled manually, an explicit
   statement that 2027 reservations are open can also trigger a message.
+- **Check Nuvolau** asks you to verify the night manually. It can appear if the hut
+  announces that 2027 bookings are open, a newly enabled form has an unreadable
+  calendar, or the calendar shows space for two but the form cannot be verified.
+  The first prompt covers all three signals for the night. A later **BEDS** alert
+  remains independent. A readable result below two beds stays quiet.
 - A continuing offer sends one push. A new offer after a known unavailable result
   can alert again. Network failures and maintenance leave availability unknown and
   preserve the last successful result for comparison. An unsuccessful push is retried
   on the next check if the offer remains available.
-- Form changes, generic calendar widgets, old posts, operating seasons, edits, failed
-  checks, recoveries and withdrawn offers stay off the phone. Inspect health separately.
+- Cosmetic changes, generic calendar widgets, operating seasons, routine outages,
+  recoveries and withdrawn offers stay off the phone. Inspect health separately.
 
 ## Choosing targets
 
@@ -26,7 +31,7 @@ The sibling private repo is checked out at `private/` and is ignored by Git.
 Production commands require `private/watch.json`. Its `targets` object maps ISO
 check-in dates to lists of hut IDs from the checker configuration. A date and hut
 must match a configured pair. Set `announcements` to true for release dates and
-manual booking openings, or false for inventory alerts only.
+manual checks and booking openings, or false for inventory alerts only.
 
 The private `AV1-booking-tracker.xlsx` supplies contact numbers and a second stop
 rule. A row marked Booked in its Nights tab stops the entire night. Use Holding
@@ -47,7 +52,9 @@ your plans change. Past nights stop automatically using Europe/Rome dates.
 - Inventory checks target 15 minutes. Nuvolau targets 5 minutes from 15 December
   2026 through 15 February 2027 UTC. From 31 January 21:00 through 3 February
   00:00 UTC, the same job also checks inventory at roughly one-minute intervals
-  for up to five minutes per run. It shares the normal bed history.
+  for up to five minutes per run. If it detects an exact release time, it also
+  uses this cadence from ten minutes before to twenty minutes after the release
+  (Europe/Rome). These probes share the normal bed history and require a running job.
 - The page check targets four hours and refreshes the public health snapshot.
   Check the generation time. OVERDUE means two target intervals have elapsed at
   snapshot time. Inspect the private repository for current per-hut results.
