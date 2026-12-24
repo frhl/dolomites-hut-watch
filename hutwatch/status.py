@@ -135,6 +135,20 @@ def write_private_inventory() -> None:
                                                 else "check failed")
                 rows.append(f"| {night.night} | [{hut.name}]({hut.booking_url}) | {condition} | "
                             f"{_t(st.get('last_run'))} | {_t(rec.get('last_alert'))} |")
+    manual = state.load(pagewatch.STATE_FILE)
+    for hut in pagewatch_config.HUTS:
+        if not plan.wants(hut.night, hut.id):
+            continue
+        sources = [p for p in pagewatch_config.PAGES if p.hut == hut.id]
+        checks = [manual.get("pages", {}).get(p.id, {}) for p in sources]
+        if not any(checks):
+            continue
+        site = next((p for p in sources if p.label == "hut website"), sources[0])
+        result = "Booking notice · verify on site" if any(c.get("open_matches") for c in checks) else "No booking notice"
+        if not all(c and not c.get("consecutive_failures") for c in checks):
+            result = "Unknown · page check incomplete"
+        checked = _t((manual.get("last_run") or {}).get("at"))
+        rows.append(f"| {hut.night} | [{hut.name}]({site.url}) | {result} | {checked} | — |")
     text = [
         "# Hut availability for two",
         "",

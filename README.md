@@ -59,7 +59,8 @@ your plans change. Past nights stop automatically using Europe/Rome dates.
 
 Actions checks out the private state repo using `STATE_DEPLOY_KEY`. Pushes use
 `NTFY_TOPIC`. Keep that topic private. Public workflows disable issue posting.
-Live results, last successful status, announcements and counters are in
+The [private status table](https://github.com/frhl/dolomites-hut-watch-state/tree/main/state)
+is refreshed by the inventory workflow. Live results, last successful status, announcements and counters are in
 `private/state/{beds,nuvolau,pages}.json`. Delivery errors and exceptions are
 recorded in `private/state/last_errors.json`. A successful workflow alone cannot
 confirm that a booking site was readable.
