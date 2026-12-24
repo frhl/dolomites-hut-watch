@@ -175,7 +175,7 @@ class TestOneNightMinimumRefused(AvailabilityRequestShape):
                        route("rooms", "*", "fanes_rooms_en.json")])
         fake = FakeFetch(routes)
         res = fanes_family.check(FANES, dt.date(2027, 6, 23), 2, fake)
-        self.assertEqual(res.status, Status.AVAILABLE)
+        self.assertEqual(res.status, Status.MIN_STAY)
         self.assertIn("2027-06-23 -> 2027-06-25 (2 nights)", res.detail)
         self.assertIn("1-night stay refused: minimum stay", res.detail)
         self.assertIn("Sas dles Diesc, private bathroom x1 free from EUR 692", res.detail)

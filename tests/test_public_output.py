@@ -47,7 +47,7 @@ class World:
     def request(self, method, url, *, json_body=None, **kw):
         if "ntfy" in url:
             self.pushes.append(json_body.get("title"))
-            return http.Response(200, url, {}, b"{}")
+            return http.Response(200, url, {}, json.dumps({"id": "1", "topic": json_body["topic"]}).encode())
         page = EVENT_PAGE if (self.events and self.second) else FULL_PAGE
         return http.Response(200, url, {"Content-Type": "text/html; charset=utf-8"}, page.encode())
 
@@ -89,7 +89,7 @@ class World:
             n = Notifier()
             pagewatch.run(n)
             fast.run(n, schedule="")
-            nuvolau.dense(n, minutes=3, rows=[])
+            nuvolau.dense(n, minutes=1, rows=[])
             text = status.render(now=now)
         return out.getvalue(), summary.read_text(), text
 
@@ -99,8 +99,6 @@ class World:
             mock.patch.object(pagewatch, "STATE_FILE", d / "pages.json"),
             mock.patch.object(beds, "STATE_FILE", d / "beds.json"),
             mock.patch.object(nuvolau, "STATE_FILE", d / "nuvolau.json"),
-            mock.patch.object(nuvolau, "OPENING_FILE", d / "nuvolau_opening.json"),
-            mock.patch.object(nuvolau, "DENSE_FILE", d / "nuvolau_dense.json"),
         ]
         for p in self.patches:
             p.start()
@@ -128,13 +126,11 @@ class PublicOutputIsAvailabilityBlind(unittest.TestCase):
 
         # Positive control: the EVENTS world really produced alerts of every kind.
         self.assertEqual(q_pushes, [])
-        # OPEN already covers Pian de Fontana's page: no second push for the same change.
-        self.assertNotIn("IMPORTANT: Pian de Fontana page changed", e_pushes)
-        self.assertNotIn("IMPORTANT: Nuvolau page changed", e_pushes)  # ANNOUNCEMENT covers it
-        for title in ["BEDS: Rifugio Biella 22 Jun 2027", nuvolau.OPENING_TITLE,
-                      "ANNOUNCEMENT: Nuvolau 2027 booking", "OPEN: Pian de Fontana 2027 bookings",
-                      "IMPORTANT: Sennes page changed"]:
-            self.assertIn(title, e_pushes)
+        self.assertIn("BEDS: Rifugio Biella 22 Jun 2027", e_pushes)
+        self.assertIn("BEDS: Rifugio Nuvolau 24 Jun 2027", e_pushes)
+        self.assertEqual(e_pushes.count("BEDS: Rifugio Nuvolau 24 Jun 2027"), 1)
+        self.assertIn("Pian de Fontana booking date · 2027-01-12 at 09:00", e_pushes)
+        self.assertFalse(any("form" in s or "page changed" in s for s in e_pushes))
 
         self.assertEqual(q_log, e_log)
         self.assertEqual(q_summary, e_summary)
@@ -154,6 +150,17 @@ class PublicOutputIsAvailabilityBlind(unittest.TestCase):
         self.assertIn("| page-watch (every 4 h) | 2027-01-10 08:15 |", text)
         self.assertIn("| 22 Jun 2027 | Rifugio Biella | cancellation-watch | OK |", text)
         self.assertIn("| 22 Jun 2027 | Rifugio Fanes | Mac (hourly) | not published |", text)
+
+    def test_nuvolau_stale_at_two_missed_checks(self):
+        with World(events=False) as quiet:
+            quiet.both_runs()
+            for start, interval in ((T2, 5), (T2.replace(month=3), 15)):
+                nuvolau.state.save(nuvolau.STATE_FILE, {"last_run": start.isoformat()})
+                for missed in (1, 2):
+                    report = status.render(start + dt.timedelta(minutes=missed * interval))
+                    row = next(s for s in report.splitlines() if s.startswith("| Nuvolau watch"))
+                    self.assertEqual("OVERDUE" in row, missed == 2)
+                    self.assertIn(f"every {interval} min", row)
 
 
 if __name__ == "__main__":

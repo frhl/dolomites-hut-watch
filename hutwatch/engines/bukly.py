@@ -344,6 +344,12 @@ def check(hut: Hut, night: dt.date, guests: int, fetch: Fetch) -> CheckResult:
         return CheckResult(Status.UNKNOWN, f"engine answered for a different search: {s.form}")
 
     if s.allocations:
+        if (night.isoformat() in s.calendar.checkin_restricted or
+                checkout.isoformat() in s.calendar.checkout_restricted):
+            return CheckResult(Status.MIN_STAY, "arrival or departure restricted")
+        if (not s.calendar.min_date <= night <= s.calendar.max_date or
+                night.isoformat() in s.calendar.unavailable):
+            return CheckResult(Status.UNKNOWN, "calendar conflicts with the quoted stay")
         offers = offers_for_night(s, night)
         ok, summary = assess(offers, guests, allow_split)
         lines = [o.describe() for o in offers]
@@ -387,7 +393,7 @@ def check(hut: Hut, night: dt.date, guests: int, fetch: Fetch) -> CheckResult:
         offers = offers_for_night(w, night)
         ok, summary = assess(offers, guests, allow_split)
         if ok:
-            return CheckResult(Status.AVAILABLE,
+            return CheckResult(Status.MIN_STAY,
                                f"{summary} (1-night stay refused; bookable as {n}-night stay {ci}->{co})",
                                [o.describe() for o in offers],
                                split=summary.startswith("only split across rooms"))

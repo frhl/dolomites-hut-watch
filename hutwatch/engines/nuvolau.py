@@ -51,6 +51,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from hutwatch.engines.base import CheckResult, Hut, Status
+from hutwatch.extract import extract
 from hutwatch.http import Fetch, FetchError
 
 DEFAULTS: dict[str, Any] = {
@@ -83,6 +84,15 @@ def _params(hut: Hut) -> dict[str, Any]:
     return {**DEFAULTS, **(hut.params or {})}
 
 
+def _check_maintenance(text: str) -> None:
+    # The hut can return HTTP 200 with a bilingual maintenance page in place of
+    # either view. Only use visible text, and keep unfamiliar pages as errors.
+    visible = extract(text).text.casefold()
+    if ("come back in a few minutes, i am working to improve this system" in visible or
+            "torna a visitarci tra qualche minuto, sto lavorando per migliorare il sistema" in visible):
+        raise FetchError("Nuvolau booking site under maintenance. Availability unknown.")
+
+
 # --- booking form (master switch) ---------------------------------------------------
 
 @dataclass
@@ -95,17 +105,25 @@ def parse_form(text: str) -> FormState:
     """VikBooking search-view page -> enabled / disabled(message). FetchError otherwise."""
     m = _CONTAINER_RE.search(text)
     if not m:
+        _check_maintenance(text)
         raise FetchError("nuvolau: no VikBooking <div class=\"wrap plugin-container\"> on form page")
     rest = text[m.end():]
-    if _SEARCH_VIEW_RE.search(rest):
-        return FormState(True)
+    view = _SEARCH_VIEW_RE.search(rest)
+    if view:
+        form = re.search(r"<form\b[^>]*>(.*?)</form>", rest[view.end():], re.I | re.S)
+        if form and all(re.search(rf"""\bname=["']{field}["']""", form[1], re.I)
+                        for field in ("checkindate", "checkoutdate")) and re.search(
+                r"""<input\b(?=[^>]*\bname=["']task["'])(?=[^>]*\bvalue=["']search["'])[^>]*>""",
+                form[1], re.I):
+            return FormState(True)
+        raise FetchError("nuvolau: incomplete booking search form")
     inner = rest.split("</div>", 1)[0]
     if re.search(r"<(form|input|select|script)\b", inner, re.I):
         raise FetchError("nuvolau: form page has a plugin container that is neither the "
                          "search view nor a plain disabled message")
     msg = _clean(inner)
-    if not msg:
-        raise FetchError("nuvolau: empty VikBooking container on form page")
+    if not re.search(r"\b(closed|disabled|unavailable|chius\w*|not (?:yet )?(?:open|available))\b", msg, re.I):
+        raise FetchError("nuvolau: unrecognised booking message")
     return FormState(False, msg)
 
 
@@ -129,9 +147,13 @@ class Room:
         """Free beds that night; None if the cell is not understood."""
         c = self.cells[night]
         if c.left is not None:
-            return max(c.left, 0)
+            if "vbo-occupied-cell" not in c.classes or c.left < 0:
+                return None
+            if (c.left > 0) != ("vbo-partially-cell" in c.classes):
+                return None
+            return c.left
         if "vbo-free-cell" in c.classes:
-            return self.units if self.units is not None else 1  # [ASSUMPTION] >= 1
+            return self.units
         if "vbo-occupied-cell" in c.classes:
             return 0
         return None
@@ -196,12 +218,19 @@ def parse_month(text: str, room_units: dict | None = None, date_order: str = "dm
             booked, left = (int(um.group(1)), int(um.group(2))) if um else (None, None)
             if um:
                 seen_units.append(booked + left)
-            room.cells[_parse_date(date_s, date_order)] = Cell(cls.split(), booked, left)
+            day = _parse_date(date_s, date_order)
+            if day in room.cells:
+                raise FetchError("nuvolau: duplicate night in a room")
+            room.cells[day] = Cell(cls.split(), booked, left)
         if not room.cells:
             raise FetchError(f"nuvolau: availability table for room {room.id} has no day cells")
-        room.units = max(seen_units) if seen_units else room_units.get(str(room.id))
+        expected = room_units.get(str(room.id))
+        if len(set(seen_units)) > 1 or (expected and seen_units and expected != seen_units[0]):
+            raise FetchError("nuvolau: inconsistent room capacity")
+        room.units = seen_units[0] if seen_units else expected
         rooms.append(room)
     if not rooms:
+        _check_maintenance(text)
         raise FetchError("nuvolau: no VikBooking availability tables in response")
     months = {(d.year, d.month) for r in rooms for d in r.cells}
     if len(months) != 1:
@@ -239,6 +268,8 @@ def fetch_form(fetch: Fetch, p: dict[str, Any]) -> FormState:
 def fetch_month(fetch: Fetch, p: dict[str, Any], year: int, month: int) -> Month:
     resp = _get(fetch, p["availability_url"], params=availability_params(p["room_ids"], year, month))
     mo = parse_month(resp.text(), p.get("room_units"), p.get("date_order", "dmy"))
+    if sorted(r.id for r in mo.rooms) != sorted(p["room_ids"]):
+        raise FetchError("nuvolau: missing, duplicate or unrecognised room")
     if (mo.year, mo.month) != (year, month):
         raise FetchError(f"nuvolau: asked for {year}-{month:02d}, calendar shows {mo.label}")
     return mo
@@ -293,15 +324,18 @@ def booking_open(hut: Hut, fetch: Fetch) -> tuple[bool, str]:
             return True, f"booking form is live; {year}-{month:02d} calendar fetch failed: {e}"
         raise
     free = [(d, n) for d in mo.nights() if (n := mo.free_total(d))]
-    first = f"{free[0][0].isoformat()} ({free[0][1]} beds)" if free else ""
+    first = ""
+    if free:
+        day, count = free[0]
+        first = f"{day.isoformat()} ({count} {'bed' if count == 1 else 'beds'})"
     if form.enabled:
         if free:
-            return True, (f"booking form is live; first bookable {year} date seen: {first}; "
+            return True, (f"booking form is live; first {year} date showing beds: {first}; "
                           f"{len(free)} night(s) with free beds in {mo.label}")
         return True, (f"booking form is live, but no free bed on any night of {mo.label} "
                       "(sold out, or those dates not released yet)")
     if free:
-        return False, (f"bookings still disabled ({form.message!r}) but the {mo.label} calendar "
-                       f"already shows free beds from {first}: opening looks imminent")
+        return False, (f"Bookings still disabled ({form.message!r}). The {mo.label} "
+                       f"calendar shows free beds from {first}.")
     return False, (f"bookings disabled: {form.message!r}; {mo.label} calendar fully blocked "
                    f"({len(mo.nights())} nights, 0 free beds)")

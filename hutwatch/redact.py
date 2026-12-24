@@ -39,6 +39,12 @@ def log(*args, **kw) -> None:
 
 def plog(line: str) -> None:
     """Public-safe line (health only). Also goes to the job summary in public mode."""
+    if public():
+        from . import plan
+        if plan.configured() and line.startswith("checked "):
+            # The allow-list and requested nights are private. Public output shows
+            # monitor health, never which of the candidate huts were selected.
+            return
     line = scrub(line)
     print(line)
     if public() and os.environ.get("GITHUB_STEP_SUMMARY"):
@@ -53,6 +59,8 @@ def reason(err: BaseException) -> str:
     if m:
         return f"HTTP {m.group(1)}"
     low = msg.lower()
+    if "under maintenance" in low:
+        return "site maintenance"
     if "timed out" in low or "timeout" in low:
         return "timeout"
     if "unclassifiable" in low or "unrecognised" in low or "unknown" in low:

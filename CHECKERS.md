@@ -5,10 +5,8 @@ holds, enquiry forms, personal data or payments) and nothing that gets around bo
 protection. Results are never published: the public [STATUS.md](STATUS.md) shows only
 whether each check ran and worked.
 
-**Timing:** runs are started by cron-job.org through GitHub's `workflow_dispatch` API
-(GitHub's own cron dropped ~95% of runs; it remains a backup). See the README, "What starts
-the runs". For Nuvolau, the ANNOUNCEMENT alert (the published opening date/time) is still
-the one that matters for being online on the day.
+[Timing and private target selection](README.md) apply to all the candidates below.
+Only selected dates and huts are checked. Operational errors stay in the monitor history.
 
 ## Night of 22 June 2027 (check-in Tue 22, check-out Wed 23)
 
@@ -40,44 +38,29 @@ the Mac via launchd (`scripts/install_launchd.sh`), only while it is awake and o
 | Rifugio Cinque Torri | page watch, 4 h | Email/phone booking only: change detection on the rooms page + home. |
 | Rifugio Nuvolau | GitHub | See below; also checked for 24 Jun. |
 
-## Rifugio Nuvolau: opening watch, nights of 24 and 23 June 2027
+## Rifugio Nuvolau · candidate nights of 24 and 23 June 2027
 
-Every 5 min from 15 Dec to 15 Feb, every 15 min otherwise, plus a 1-minute probe of the
-booking form from 31 Jan 21:00 UTC to 3 Feb 00:00 UTC (`nuvolau-dense.yml`). Engine:
-**VikBooking** (WordPress plugin) on rifugionuvolau.it.
+The English booking form must contain the VikBooking search inputs. The June
+calendar must return the expected room IDs, internally consistent capacities and
+the requested night. Count available beds across the dorms. A form alone never
+triggers an alert. A disabled form blocks inventory alerts even if calendar cells
+show free beds. A recognised maintenance notice leaves availability unknown.
 
-| Alert | Source |
-|---|---|
-| ANNOUNCEMENT (p5 with a date/time, else p4) | Text of the IT/EN homepages and `/dormire/` (they embed the Instagram feed): booking words + 2027/Dec/Jan/Feb; dates and times are extracted. |
-| OPENING (p5 "NUVOLAU 2027 BOOKING IS OPEN", 3x 1 min apart, once) | `GET /en/booking-form/`: while bookings are switched off the plugin shows a message; when on, the search form replaces it. A one-off p4 "opening looks imminent" if the calendar shows free beds while the form is still off. One shared lock across all jobs. |
-| BEDS (p4, re-alert every 2 h, one GONE) | `GET /en/availability/?view=availability&...&month=<unix ts>`: beds left per dorm per night (5 dorms, 24 beds). |
+The Italian and English homepages and the Italian booking page are checked for a
+specific booking release date. Matching translations are combined. A published
+release date is separate from bed availability.
 
-Last year's opening was staged (from 1 Feb for late June), hence the window to 15 Feb and
-the dense probe.
+## Night of 28 June 2027
 
-## Night of 28 June 2027: page watch every 4 h
+Check the CAI listing and official site of each selected hut. Only an explicit
+booking release date or confirmation that 2027 reservations are being accepted
+can alert. A widget, seasonal opening or generic booking link is insufficient.
+An announcement cannot confirm availability. The optional email button opens
+a draft on the recipient's device.
 
-| Hut | How |
-|---|---|
-| Rifugio Pian de Fontana (preferred) | Text watch of the CAI portal page (id 5942) and piandefontana.it: OPEN (2027 + booking language, negatives ignored, or the portal's booking-calendar markup appearing) and CHANGE alerts. The CAI portal's availability API answers 403 to honest non-browser clients, so it is not queried. |
-| Rifugio Sommariva al Pramperet (fallback) | Same, CAI portal id 5925 + rifugiosommarivaalpramperet.it. |
+## Inventory and health
 
-## Split beds
-
-2 free beds in different rooms/units count as available, but the push starts with
-`SPLIT across rooms:`.
-
-## Failures
-
-3 consecutive failures of a check give one `FAILING` push (and issue, if issues are on)
-and a "Recovered" note later. An unclassifiable engine answer counts as a failure.
-
-## What is public
-
-Public run logs print only `checked <hut>: ok | FAIL (<reason>)`. The public repo receives
-one commit per page-watch run: the regenerated STATUS.md (run times + OK/FAILING), which
-is the same whether huts are full or available, and also keeps the schedules from being
-disabled after 60 days. Results, page text, alert timers and the tracker live in the
-private repo `frhl/dolomites-hut-watch-state`. OPENING repeats use ntfy's delayed delivery,
-and the Nuvolau checks run the same requests before and after opening, so run durations
-don't reveal an alert.
+The monitor requires two places. Split-room offers are labelled. A result available
+only for a longer stay is classified as a stay restriction. Check failures, times and
+last results remain in the private repository. The public snapshot reports only
+aggregate monitor health when a private selection is active.

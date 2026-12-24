@@ -38,7 +38,7 @@ class Leaks(unittest.TestCase):
                "GITHUB_TOKEN": GH, "GITHUB_REPOSITORY": "me/repo", "GITHUB_REPOSITORY_OWNER": "me",
                "GITHUB_STEP_SUMMARY": str(self.summary_file), "GITHUB_OUTPUT": str(d / "out")}
         hut = Hut("fanes", "Rifugio Fanes", "fake", "https://example.org/book", phone="+39 1")
-        engine = types.SimpleNamespace(booking_open=lambda h, f: (True, "form live"),
+        engine = types.SimpleNamespace(_params=lambda h: {}, fetch_form=lambda f, p: types.SimpleNamespace(enabled=True),
                                        check=lambda h, n, g, f: CheckResult(Status.AVAILABLE, "2 beds"))
         for p in [
             mock.patch.dict(os.environ, env),
@@ -46,7 +46,6 @@ class Leaks(unittest.TestCase):
             mock.patch.object(pagewatch, "STATE_FILE", d / "pages.json"),
             mock.patch.object(beds, "STATE_FILE", d / "beds.json"),
             mock.patch.object(nuvolau, "STATE_FILE", d / "nuvolau.json"),
-            mock.patch.object(nuvolau, "OPENING_FILE", d / "nuvolau_opening.json"),
             mock.patch.object(nuvolau, "ANNOUNCE_PAGES", ["https://example.org/nuv"]),
             mock.patch.object(nuvolau, "_engine", lambda: engine),
             mock.patch.object(nuvolau, "sleep", lambda s: None),
@@ -74,7 +73,7 @@ class Leaks(unittest.TestCase):
             self.ntfy_calls += 1
             if self.ntfy_calls % 2:  # every other push fails, with the topic echoed back
                 raise http.FetchError(f"HTTP 500 from {url} [topic {TOPIC} quota]")
-            return ok({"id": "x"})
+            return ok({"id": "x", "topic": TOPIC})
         if "telegram" in url:
             raise http.FetchError(f"HTTP 401 from {url}")  # URL contains the bot token
         if not self.page_ok:

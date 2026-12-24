@@ -121,7 +121,7 @@ class NotOpenLive(RequestShape):
         # closures lifted before the switch is flipped: still not bookable -> False
         is_open, detail = engine.booking_open(HUT, FakeFetch(FORM_OFF(), JUNE_BEDS()))
         self.assertFalse(is_open)
-        self.assertIn("imminent", detail)
+        self.assertIn("calendar shows free beds", detail)
         self.assertIn("2027-06-23", detail)
         self.assertEqual(engine.check(HUT, JUN24, 2, FakeFetch(FORM_OFF())).status, Status.CLOSED)
 
@@ -170,7 +170,7 @@ class OpenWithBeds(RequestShape):
     def test_booking_open_first_date(self):
         is_open, detail = engine.booking_open(HUT, FakeFetch(FORM_ON(), JUNE_BEDS()))
         self.assertTrue(is_open)
-        self.assertIn("first bookable 2027 date seen: 2027-06-23 (1 beds)", detail)
+        self.assertIn("first 2027 date showing beds: 2027-06-23 (1 bed)", detail)
 
     def test_fully_free_cell_without_span(self):
         # Template v1.8.15 renders a night with 0 bookings as an empty vbo-free-cell
@@ -216,6 +216,11 @@ class RealInSeasonData(RequestShape):
 
 
 class Errors(unittest.TestCase):
+    def test_calendar_maintenance_is_unknown(self):
+        page = "<h1>Torna a visitarci tra qualche minuto, sto lavorando per migliorare il sistema</h1>"
+        with self.assertRaisesRegex(FetchError, "maintenance"):
+            engine.parse_month(page)
+
     def test_fetch_error_first_request(self):
         with self.assertRaises(FetchError):
             engine.booking_open(HUT, FakeFetch(FetchError("HTTP 503 from x")))

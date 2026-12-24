@@ -19,7 +19,6 @@ on:
 # generated STATUS.md (run times + OK/FAILING), which also keeps the schedules alive.
 permissions:
   contents: write   # public STATUS.md keep-alive commit
-  issues: write     # alerts
   actions: write    # self-disable after 2027-06-28
 
 concurrency:
@@ -68,9 +67,9 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TEST_ALERT: ${{ inputs.test_alert }}
-          SCHEDULE: ${{ github.event.schedule }}
+          SCHEDULE: ${{ github.event.schedule || 'dispatch' }}
           HUTWATCH_PUBLIC_LOG: "1"
-          HUTWATCH_ISSUES: ${{ vars.HUTWATCH_ISSUES }}
+          HUTWATCH_ISSUES: "off"
         run: python -m hutwatch pages
       - name: Commit private state
         if: always()

@@ -1,24 +1,22 @@
 name: cancellation-watch
 
-# Fast watch: beds for 2 on 22/23 June 2027 + Rifugio Nuvolau opening watch.
-# Nuvolau also gets a 1-minute probe job around 1 Feb (nuvolau-dense.yml).
-#
-# Started by cron-job.org via workflow_dispatch (scripts/setup_triggers.py): every 15 min
-# with scope=all, and every 5 min from 15 Dec to 15 Feb with scope=nuvolau. GitHub's own
-# cron below is only a backup: in Nov 2026 it fired 3 of ~74 scheduled runs. A backup run
-# that arrives within 10 min of an external one skips (hutwatch/fast.py).
+# Serialise Mac triggers and the GitHub fallback. Fast also handles the short
+# release-window bursts so all checks see one private notification state.
 on:
   schedule:
-    - cron: "*/15 * * * *"   # backup only
+    - cron: "3,18,33,48 * * * *"
+    - cron: "8,13,23,28,38,43,53,58 * 15-31 12 *"
+    - cron: "8,13,23,28,38,43,53,58 * * 1 *"
+    - cron: "8,13,23,28,38,43,53,58 * 1-15 2 *"
   workflow_dispatch:
     inputs:
       scope:
-        description: "all = every hut; nuvolau = Nuvolau checks only (the extra 5-min ticks)"
+        description: "auto = check what is due, all = force all checks, nuvolau = force Nuvolau only"
         type: choice
-        options: [all, nuvolau]
-        default: all
+        options: [all, nuvolau, auto]
+        default: auto
       test_alert:
-        description: "Send test pushes (ANNOUNCEMENT, OPENING, BEDS) + a TEST issue"
+        description: "Send test pushes (ANNOUNCEMENT, BEDS) + a TEST issue"
         type: boolean
         default: false
 
@@ -26,7 +24,6 @@ on:
 # This workflow never commits to the public repo.
 permissions:
   contents: read
-  issues: write     # alert record
   actions: write    # self-disable once no night is left to watch
 
 concurrency:
@@ -61,7 +58,7 @@ jobs:
           SCHEDULE: ${{ github.event.schedule }}
           SCOPE: ${{ inputs.scope }}
           HUTWATCH_PUBLIC_LOG: "1"
-          HUTWATCH_ISSUES: ${{ vars.HUTWATCH_ISSUES }}
+          HUTWATCH_ISSUES: "off"
         run: python -m hutwatch fast
       - name: Commit private state
         if: always()

@@ -63,7 +63,7 @@ class BedsRun(unittest.TestCase):
         rc, r = self.step()
         self.assertEqual((rc, r.issues, r.pushes), (0, [], []))
 
-    def test_available_alert_realert_gone(self):
+    def test_only_new_availability_pushes(self):
         self.step()
         self.result = CheckResult(Status.AVAILABLE, "2 dorm beds")
         rc, r = self.step()
@@ -71,11 +71,13 @@ class BedsRun(unittest.TestCase):
                                      "+39 0474 453001")])          # phone from tracker
         self.assertEqual(r.issues, [("BEDS: Rifugio Fanes 22 Jun 2027", False)])
         self.assertEqual(self.step(60)[1].pushes, [])                # within 2 h: quiet
-        self.assertEqual(len(self.step(60)[1].pushes), 1)            # 2 h since alert: re-alert
+        self.assertEqual(self.step(60)[1].pushes, [])  # no two-hour repeats
         self.result = CheckResult(Status.FULL, "full")
         r = self.step()[1]
-        self.assertEqual([p[0] for p in r.pushes], ["GONE: Rifugio Fanes 22 Jun 2027"])
-        self.assertEqual(self.step()[1].pushes, [])                  # one gone notice only
+        self.assertEqual(r.pushes, [])
+        self.assertEqual(self.step()[1].pushes, [])
+        self.result = CheckResult(Status.AVAILABLE, "new cancellation")
+        self.assertEqual(len(self.step()[1].pushes), 1)
 
     def test_split_is_labelled(self):
         self.step()
@@ -85,7 +87,8 @@ class BedsRun(unittest.TestCase):
                 mock.patch.object(Recorder, "ntfy", lambda s, title, message, **k: pushes.append(message) or True):
             self.step()
         self.assertEqual(len(pushes), 1)
-        self.assertTrue(pushes[0].startswith("SPLIT across rooms: 1 bed in A"))
+        self.assertTrue(pushes[0].startswith("SPLIT across rooms:"))
+        self.assertIn("1 bed in A", pushes[0])
         self.assertIn("beds are in different rooms", issues[0])
 
     def test_three_failures_alert_once_and_recover(self):
@@ -94,7 +97,7 @@ class BedsRun(unittest.TestCase):
         self.assertEqual(self.step()[1].pushes, [])
         r = self.step()[1]
         self.assertEqual([i[0] for i in r.issues], ["FAILING: Rifugio Fanes checker"])
-        self.assertEqual(len(r.pushes), 1)
+        self.assertEqual(r.pushes, [])
         self.assertEqual(self.step()[1].issues, [])
         self.result = CheckResult(Status.FULL, "full")
         r = self.step()[1]

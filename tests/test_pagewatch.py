@@ -15,6 +15,7 @@ def sentences(html):
 class FakeNotifier:
     def __init__(self):
         self.issues, self.errors, self.repo = [], [], "me/repo"
+        self.pushes = []
         self.ntfy_topic, self.tg_token, self.tg_chat = "", "", ""
 
     def issue(self, title, body, comment_only=False):
@@ -24,7 +25,8 @@ class FakeNotifier:
         pass
 
     def ntfy(self, *a, **k):
-        pass
+        self.pushes.append(a[0])
+        return True
 
 
 class OpenDetection(unittest.TestCase):
@@ -142,7 +144,7 @@ class RunLoop(unittest.TestCase):
         self.state_file = Path(self.tmp.name) / "pages.json"
         self.pages = {p.url: "<p>Apertura/Open : Sabato 6 giugno 2026</p><p>Contatti</p>" + "x" * 60
                       for p in pagewatch.PAGES}
-        self.fail = set()
+        self.failed_urls = set()
         patches = [
             mock.patch.object(pagewatch, "STATE_FILE", self.state_file),
             mock.patch.object(tracker, "load_or_warn", lambda *a: []),
@@ -157,14 +159,14 @@ class RunLoop(unittest.TestCase):
         self.tmp.cleanup()
 
     def fake_request(self, method, url, **kw):
-        if url in self.fail:
+        if url in self.failed_urls:
             raise http.FetchError("HTTP 503")
         return http.Response(200, url, {"Content-Type": "text/html; charset=utf-8"}, self.pages[url].encode())
 
     def run_once(self):
         n = FakeNotifier()
         rc = pagewatch.run(n)
-        return rc, [t for t, _, _ in n.issues], n
+        return rc, n.pushes, n
 
     def test_baseline_then_change_then_open(self):
         self.assertEqual(self.run_once()[:2], (0, []))           # baseline: silent
@@ -172,40 +174,19 @@ class RunLoop(unittest.TestCase):
         url = "http://www.piandefontana.it/"
         self.pages[url] = "<p>Apertura/Open : Sabato 5 giugno 2027</p><p>Contatti</p>" + "x" * 60
         rc, titles, n = self.run_once()
-        self.assertIn("CHANGE: Pian de Fontana page", titles)
-        self.assertIn("OPEN: Pian de Fontana 2027 bookings", titles)
-        body = dict((t, b) for t, b, _ in n.issues)["OPEN: Pian de Fontana 2027 bookings"]
-        self.assertIn("piandefontana@livecom.it", body)
-        self.assertIn("Prenotazione per il 28 giugno 2027", body)
-        self.assertEqual(self.run_once()[1], [])                 # same text: no repeat alert
+        self.assertEqual(titles, [])  # hut opening day, not booking
+        self.pages[url] = "<p>Prenotazioni aperte per la stagione 2027!</p>" + "x" * 70
+        self.assertEqual(self.run_once()[1], ["Pian de Fontana is accepting booking requests"])
+        self.assertEqual(self.run_once()[1], [])
 
-    def test_change_push_title_and_priority(self):
+    def test_change_without_release_is_silent(self):
         self.run_once()
         sennes = "https://www.sennes.com/en/contact/index.php"
-        pushes = []
-
-        def run_with(html):
-            self.pages[sennes] = html
-            n = FakeNotifier()
-            n.ntfy_topic = "t"
-            n.ntfy = lambda title, msg, **k: pushes.append((title, msg, k)) or True
-            pagewatch.run(n)
-
-        base = self.pages[sennes]
-        run_with("<p>Use payment button only after our reservation confirmation!/h2></p>" + base)
-        pushes.clear()
-        run_with("<p>Use payment button only after our reservation confirmation!</p>" + base)
-        self.assertEqual(len(pushes), 1)
-        title, msg, k = pushes[0]
-        self.assertEqual(title, "Not important: Sennes page changed")
-        self.assertEqual(k["priority"], 2)
-        self.assertTrue(msg.startswith("Formatting fix only"))
-        self.assertIn("Page: contact/enquiry page", msg)
-        pushes.clear()
-        run_with("<p>Prenotazioni 2027: scriveteci dal 10 gennaio.</p>" + base)
-        title, msg, k = pushes[0]
-        self.assertEqual((title, k["priority"]), ("IMPORTANT: Sennes page changed", 4))
-        self.assertTrue(msg.startswith("Why: new text mentions 2027"))
+        for text in ("reservation confirmation!/h2>", "reservation confirmation!",
+                     "Summer 2027", "Open 5 June 2027", "Bookings for 2027 not yet open",
+                     '<div class="calendar">Book Now</div>'):
+            self.pages[sennes] = "<p>" + text + "</p>" + "x" * 70
+            self.assertEqual(self.run_once()[1], [])
 
     def test_open_alert_is_pushed_with_email_button(self):
         self.run_once()
@@ -216,7 +197,7 @@ class RunLoop(unittest.TestCase):
         pushes = []
         n.ntfy = lambda title, msg, **k: pushes.append((title, msg, k)) or True
         pagewatch.run(n)
-        open_push = [p for p in pushes if p[0] == "OPEN: Pian de Fontana 2027 bookings"]
+        open_push = [p for p in pushes if p[0] == "Pian de Fontana is accepting booking requests"]
         self.assertEqual(len(open_push), 1)
         title, msg, k = open_push[0]
         self.assertEqual(k["priority"], 4)
@@ -238,20 +219,22 @@ class RunLoop(unittest.TestCase):
         got = []
         n2.ntfy = lambda title, *a, **k: got.append(title) or True
         pagewatch.run(n2)
-        self.assertIn("OPEN: Pian de Fontana 2027 bookings", got)
+        self.assertEqual(["Pian de Fontana is accepting booking requests"], got)
 
     def test_three_failures_alert_once_then_recover(self):
         self.run_once()
         url = "https://www.rifugiosommarivaalpramperet.it/"
-        self.fail.add(url)
+        self.failed_urls.add(url)
         self.assertEqual(self.run_once()[1], [])
         self.assertEqual(self.run_once()[1], [])
-        self.assertEqual(self.run_once()[1], ["FAILING: Pramperet monitor"])
-        self.assertEqual(self.run_once()[1], [])                 # alerted once only
-        self.fail.clear()
-        rc, titles, n = self.run_once()
-        self.assertEqual(titles, ["FAILING: Pramperet monitor"])
-        self.assertTrue(n.issues[0][2])                          # comment-only recovery note
+        self.assertEqual(self.run_once()[1], [])
+        self.assertEqual(self.run_once()[1], [])
+        rec = pagewatch.state.load(self.state_file)["pages"]["pramperet-site"]
+        self.assertEqual(rec["consecutive_failures"], 4)
+        self.failed_urls.clear()
+        self.assertEqual(self.run_once()[1], [])
+        rec = pagewatch.state.load(self.state_file)["pages"]["pramperet-site"]
+        self.assertEqual(rec["consecutive_failures"], 0)
 
     def test_booked_in_tracker_stops_night(self):
         booked = [tracker.Row(dt.date(2027, 6, 28), "Rifugio Pian de Fontana", "Booked", None, None)]

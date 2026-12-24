@@ -37,6 +37,11 @@ def _record_errors(mode: str, errors: list[str]) -> None:
 
 
 def _run(a, notifier: Notifier, test: bool) -> int:
+    from . import plan
+    if not notifier.dry_run or plan.FILE.exists():
+        plan.configure(plan.FILE)
+    if a.mode != "status" and not notifier.dry_run and not notifier.ntfy_topic:
+        raise RuntimeError("NTFY_TOPIC is missing. Checks stopped before advancing alert history.")
     if a.mode == "pages":
         from . import pagewatch
         return pagewatch.run(notifier, test_alert=test)
@@ -64,6 +69,11 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     install_stream_scrubbers()
     test = a.test_alert or os.environ.get("TEST_ALERT", "").lower() == "true"
+    if a.dry_run:
+        # A dry run must never consume the next real alert or overwrite live counters.
+        import tempfile
+        tmp = tempfile.TemporaryDirectory()
+        os.environ["HUTWATCH_STATE_DIR"] = tmp.name
     notifier = Notifier(dry_run=a.dry_run)
     if not public():
         return _run(a, notifier, test)
@@ -75,6 +85,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     if notifier.errors:
         _record_errors(a.mode, list(notifier.errors))
+    plog(f"{a.mode} finished. See monitor health and private check history.")
     return 0
 
 

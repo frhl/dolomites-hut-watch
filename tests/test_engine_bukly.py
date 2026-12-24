@@ -130,7 +130,7 @@ class TestStayRule(RequestShape):
         f = FakeFetch({self.ONE_NIGHT: "colgallina_2027-06-18_EDITED_minstay_1night.html",
                        self.TWO_NIGHTS: "colgallina_2027-06-18_to_06-20_split.html"})
         r = bukly.check(COL_GALLINA, D(2027, 6, 18), 2, f)
-        self.assertEqual(r.status, Status.AVAILABLE, r.detail)
+        self.assertEqual(r.status, Status.MIN_STAY, r.detail)
         self.assertIn("2-night stay 2027-06-18->2027-06-20", r.detail)
         self.assertIn("split across rooms", r.detail)
         self.assertTrue(r.split)

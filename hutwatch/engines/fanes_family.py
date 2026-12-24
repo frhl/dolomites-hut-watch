@@ -99,8 +99,9 @@ def check(hut: Hut, night: dt.date, guests: int, fetch: Fetch) -> CheckResult:
                 detail += f" - {extra}"
         # Two 1-person units (dorm beds or singles) may not be in the same room; only call it
         # split when no single-room-for-2 stay covers the night.
-        together = any(len(r) == 1 for _, r, _ in bookable)
-        return CheckResult(Status.AVAILABLE, detail, options, split=not together)
+        together = any(len(r) == 1 and s[:2] == stay[:2] for _, r, s in bookable)
+        exact = stay[:2] == (night, night + dt.timedelta(days=1))
+        return CheckResult(Status.AVAILABLE if exact else Status.MIN_STAY, detail, options, split=not together)
 
     blocked = [s for _, _, cov, _ in per_layout for s in cov]
     if blocked:

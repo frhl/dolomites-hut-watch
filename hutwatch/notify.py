@@ -133,7 +133,11 @@ class Notifier:
             print(f"=== [ntfy p{priority}] {title}: {message[:300]} (click={click})")
             return True
         try:
-            http.request("POST", self.ntfy_server + "/", json_body=payload)
+            response = http.request("POST", self.ntfy_server + "/", json_body=payload)
+            ack = response.json()
+            if not isinstance(ack, dict) or not ack.get("id") or ack.get("topic") != self.ntfy_topic:
+                self.errors.append("ntfy missing delivery acknowledgement")
+                return False
             return True
         except Exception as e:  # noqa: BLE001
             # The topic is the secret: it is only ever sent in the JSON body, never logged.
