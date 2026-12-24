@@ -161,8 +161,27 @@ class Runner(unittest.TestCase):
         r.ntfy = mock.Mock(return_value=False)
         self.step(r)
         self.assertEqual(r.ntfy.call_count, 1)
+        key = "2027-06-24/nuvolau"
+        rec = state.load(nuvolau.STATE_FILE)["entries"][key]
+        self.assertTrue(rec["alert_pending"])
+        self.assertEqual(rec["status"], "available")
+        self.assertNotIn("last_alert", rec)
         self.assertEqual(len(self.step()), 1)
+        self.assertNotIn("alert_pending", state.load(nuvolau.STATE_FILE)["entries"][key])
         self.assertEqual(self.step(), [])
+
+    def test_expired_offer_is_not_replayed_after_a_delivery_failure(self):
+        self.form, self.month = FORM_ON(), JUNE_BEDS()
+        r = Recorder()
+        r.ntfy = mock.Mock(return_value=False)
+        self.step(r)
+        self.month = http.FetchError("HTTP 503")
+        self.assertEqual(self.step(), [])
+        self.month = JUNE_CLOSED()
+        self.assertEqual(self.step(), [])
+        rec = state.load(nuvolau.STATE_FILE)["entries"]["2027-06-24/nuvolau"]
+        self.assertNotIn("alert_pending", rec)
+        self.assertEqual(rec["status"], "full")
 
     def test_announcement_date_only_and_translation(self):
         self.assertEqual(self.step(), [])

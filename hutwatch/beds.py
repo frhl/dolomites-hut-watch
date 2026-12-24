@@ -129,13 +129,15 @@ def _process_hut(entries: dict, hut: Hut, night: dt.date, phone: str | None,
                 + (f"**Email:** {hut.email}\n" if hut.email else "")
                 + "\n_Alert only: nothing was booked, submitted or paid._")
         if res.status == Status.AVAILABLE:
-            if prev != Status.AVAILABLE.value:
+            if prev != Status.AVAILABLE.value or old.get("alert_pending"):
                 events.append(("beds", f"BEDS: {name} {nl}", body, 5 if hut.id == "nuvolau" else 4))
+            if prev != Status.AVAILABLE.value:
                 new["available_since"] = state.iso(now)
         elif prev == Status.AVAILABLE.value:
             events.append(("gone", f"BEDS: {name} {nl}",
                            f"Gone: no longer available ({res.status.value}: {res.detail}).", None))
             new["available_since"] = None
+            new.pop("alert_pending", None)
         new["status"] = res.status.value
         new["detail"] = res.detail[:300]
         table.append(f"| {night} | {name} | {res.status.value} | {res.detail[:120]} |")
@@ -158,10 +160,15 @@ def _process_hut(entries: dict, hut: Hut, night: dt.date, phone: str | None,
             if not notifier.ntfy_topic:
                 delivered = False
             notifier.errors.append(f"issue '{title}' failed: {e}")
-        if kind == "beds" and delivered:
-            new["last_alert"] = state.iso(now)
-    # Undelivered push/issue -> keep old state so the event fires again next run.
-    entries[key] = new if delivered else old
+        if kind == "beds":
+            if delivered:
+                new["last_alert"] = state.iso(now)
+                new.pop("alert_pending", None)
+            else:
+                new["alert_pending"] = True
+    # Keep the real result even if the notification service is down. Retry only
+    # when a fresh check confirms the offer still exists.
+    entries[key] = new
     return check_ok, why
 
 

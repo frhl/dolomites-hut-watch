@@ -133,6 +133,8 @@ def write_private_inventory() -> None:
                 if error or rec.get("consecutive_failures"):
                     condition = "Unknown · " + ("site maintenance" if "under maintenance" in error
                                                 else "check failed")
+                elif rec.get("alert_pending"):
+                    condition += " · push pending"
                 rows.append(f"| {night.night} | [{hut.name}]({hut.booking_url}) | {condition} | "
                             f"{_t(st.get('last_run'))} | {_t(rec.get('last_alert'))} |")
     manual = state.load(pagewatch.STATE_FILE)
