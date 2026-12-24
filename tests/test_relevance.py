@@ -26,6 +26,9 @@ class Eligibility(unittest.TestCase):
         for text, day, hour in [
             ("Prenotazioni 2027 dal 1 febbraio alle ore 9.30", "2027-02-01", "09:30"),
             ("2027 bookings open January 12th at 9 am", "2027-01-12", "09:00"),
+            ("Bookings for June 20–30 open February 1 at 9 am.", "2027-02-01", "09:00"),
+            ("Reservations for 20-30 June 2027 open on 1 February at 9:00.", "2027-02-01", "09:00"),
+            ("Prenotazioni 2027, dal 20 al 30 giugno: apertura il 1 febbraio alle ore 9:00", "2027-02-01", "09:00"),
             ("Prenotabile dal 01/03/2027", "2027-03-01", ""),
             ("2027 reservations open on February 2 at 3 pm", "2027-02-02", "15:00"),
             ("Prenotazioni non ancora aperte: apertura il 10 gennaio ore 8.30", "2027-01-10", "08:30"),
@@ -45,6 +48,11 @@ class Eligibility(unittest.TestCase):
             "We are fully booked in summer 2027", "Bookings for August 2027 open on January 12",
             "Bookings for July open on February 1", "Prenotazioni del ristorante aperte per il 2027",
             "Bookings open December 1, 2026", "2027 bookings open on July 1, 2027",
+            "Bookings for 2027 open later this year.", "Bookings for 2027 open tomorrow.",
+            "Bookings for 2027 open in the coming weeks.", "Bookings for 2027 are not available from January 15.",
+            "Bookings for June 25–30 open February 1 at 9 am.",
+            "Prenotazioni 2027, dal 25 al 30 giugno: apertura il 1 febbraio alle ore 9:00",
+            "Booking 2027 is not yet possible. Opening from June 20.",
             "Bookings for 2027 will open later", "Bookings open for stays from 20 June 2027",
         ]:
             with self.subTest(text=text):

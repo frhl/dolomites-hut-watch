@@ -56,6 +56,22 @@ def _clock(tail: str) -> str:
     return ""
 
 
+def _stay_range(text: str, night: dt.date) -> bool:
+    """Reject explicit release stages which cannot include our target night."""
+    month = rf"(?:{_MONTHS[night.month-1]})"
+    sep = r"(?:-|–|—|to|through|al|bis)"
+    pair = rf"(\d{{1,2}})(?:st|nd|rd|th)?\s*{sep}\s*(\d{{1,2}})(?:st|nd|rd|th)?"
+    windows = (re.findall(rf"\b{month}\s+{pair}\b", text, re.I) +
+               re.findall(rf"\b{pair}\s+{month}\b", text, re.I))
+    return not windows or any(int(a) <= night.day <= int(b) for a, b in windows)
+
+
+def _month(m: re.Match) -> int:
+    if m["num"]:
+        return int(re.split(r"[./]", m["num"])[1])
+    return _NUM[(m["month"] or m["mo"]).casefold()]
+
+
 def notices(sentences: list[str], night: dt.date, *, allow_open: bool) -> list[Notice]:
     """Parse explicit opening dates. A general opening is useful only for manual-booking huts."""
     today = state.today_rome()
@@ -73,15 +89,25 @@ def notices(sentences: list[str], night: dt.date, *, allow_open: bool) -> list[N
         # for another stay month is irrelevant even if its sale date is in January.
         stay_months = {_NUM[m.casefold()] for m in re.findall(rf"\b({_M})\b", text, re.I)
                        if 6 <= _NUM[m.casefold()] <= 9}
-        if stay_months and night.month not in stay_months:
+        if (stay_months and night.month not in stay_months) or not _stay_range(text, night):
             continue
         if re.search(r"\b(?:not open on|will not open|cancelled|annullat\w*)\b", text, re.I):
             continue
         if re.search(r"\b20(?:2[0-5]|2[89]|[3-9]\d)\b", text):
             continue
-        m = _DATE.search(text)
+        # "20–30 June: bookings open 1 February" lists the stay first.
+        dates = list(_DATE.finditer(text))
+        m = next((d for d in dates if _month(d) != night.month), dates[0] if dates else None)
         if m:
             prefix = text[:m.start()]
+            if re.search(r"\b(?:not (?:yet )?(?:open|available)|closed|chius\w*)\s+(?:from|until|dal|on)\s*$",
+                         prefix, re.I):
+                continue
+            if _month(m) == night.month and (detect.NEGATIVE.search(prefix) or
+                    not re.search(r"(?:bookings?|reservations?|prenotazioni).{0,35}"
+                                  r"(?:\bopens?|\bstart\w*|\baprir\w*|\bapert\w*)\s*(?:on|il|dal)?\s*$",
+                                  prefix, re.I)):
+                continue
             if not _RELEASE.search(prefix) or re.search(r"(?:closed|chius\w*|until|fino al|deadline)\s*$", prefix, re.I):
                 continue
             if detect.NEGATIVE.search(prefix) and not re.search(
@@ -108,7 +134,7 @@ def notices(sentences: list[str], night: dt.date, *, allow_open: bool) -> list[N
             out.append(Notice(release.isoformat(), _clock(text[m.end():]), text))
         elif (allow_open and detect.YEAR_2027.search(text) and not detect.NEGATIVE.search(text)
               and _NOW.search(text) and not re.search(
-                  rf"\b(?:will|soon|starting|from|dal|dalle|prossimamente|{_M}|2026|closed|chiuse)\b", text, re.I)):
+                  rf"\b(?:will|soon|later|tomorrow|next|coming|starting|from|dal|dalle|in seguito|domani|prossimamente|{_M}|2026|closed|chiuse)\b", text, re.I)):
             out.append(Notice("open", "", text))
     return out
 
