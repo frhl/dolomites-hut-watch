@@ -140,3 +140,22 @@ class Dispatch(unittest.TestCase):
             fast.run(Recorder(), scope="auto")
             nuv.assert_called_once()
             other.assert_not_called()
+
+
+class StatusSnapshot(unittest.TestCase):
+    def test_private_status_has_freshness_and_no_raw_site_content(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            with mock.patch.object(state, "STATE_DIR", root), \
+                    mock.patch.object(nuvolau, "STATE_FILE", root / "n.json"), \
+                    mock.patch.object(beds, "STATE_FILE", root / "b.json"):
+                st = {"last_run": "2027-01-03T10:00:00+00:00", "entries": {
+                    "2027-06-24/nuvolau": {"last_error": "under maintenance SECRET", "status": "available"}}}
+                state.save(nuvolau.STATE_FILE, st)
+                status.write_private_inventory()
+                text = (root / "README.md").read_text()
+                self.assertIn("site maintenance", text)
+                self.assertIn("2027-01-03 10:00", text)
+                self.assertNotIn("SECRET", text)
+                self.assertNotIn("Space for two reported", text)
+                self.assertNotIn("site maintenance", status.render())

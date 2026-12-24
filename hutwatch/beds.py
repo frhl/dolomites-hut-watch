@@ -137,8 +137,7 @@ def _process_hut(entries: dict, hut: Hut, night: dt.date, phone: str | None,
                            f"Gone: no longer available ({res.status.value}: {res.detail}).", None))
             new["available_since"] = None
         new["status"] = res.status.value
-        if res.status != Status.AVAILABLE or prev != Status.AVAILABLE.value or "detail" not in new:
-            new["detail"] = res.detail[:300]
+        new["detail"] = res.detail[:300]
         table.append(f"| {night} | {name} | {res.status.value} | {res.detail[:120]} |")
 
     delivered = True

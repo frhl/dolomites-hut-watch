@@ -106,3 +106,47 @@ def write() -> None:
     text = render()
     if not OUT.exists() or OUT.read_text() != text:
         OUT.write_text(text)
+
+
+def write_private_inventory() -> None:
+    """A readable status alongside the private state files. Never copy page text or error bodies."""
+    rows = []
+    results = {
+        "available": "**Space for two reported** · verify on site",
+        "closed": "Bookings disabled or night not offered",
+        "full": "No offer for two",
+        "min_stay": "One-night stay restricted",
+        "unknown": "Unknown · check failed",
+    }
+    for path, nights in ((beds.STATE_FILE, beds_config.NIGHTS), (nuvolau.STATE_FILE, nuvolau.NIGHTS)):
+        st = state.load(path)
+        for night in nights:
+            for bh in night.huts:
+                hut = bh.hut
+                if not plan.wants(night.night, hut.id):
+                    continue
+                rec = st.get("entries", {}).get(f"{night.night}/{hut.id}")
+                if not rec:
+                    continue
+                error = rec.get("last_error") or ""
+                condition = results.get(rec.get("status"), "Unknown")
+                if error or rec.get("consecutive_failures"):
+                    condition = "Unknown · " + ("site maintenance" if "under maintenance" in error
+                                                else "check failed")
+                rows.append(f"| {night.night} | [{hut.name}]({hut.booking_url}) | {condition} | "
+                            f"{_t(st.get('last_run'))} | {_t(rec.get('last_alert'))} |")
+    text = [
+        "# Hut availability for two",
+        "",
+        "Each result is a snapshot for a one-night stay. Check the timestamps before relying on it.",
+        "The last alert column shows when the push service accepted a bed alert. It does not confirm a reservation.",
+        "",
+        "| Night | Booking site | Last result | Checked (UTC) | Last bed alert (UTC) |",
+        "|---|---|---|---|---|",
+        *sorted(rows),
+        "",
+        "See [booking announcements and manual checks](pages.json), [Nuvolau](nuvolau.json),",
+        "[other inventory checks](beds.json) and [selected targets](../watch.json).",
+    ]
+    state.STATE_DIR.mkdir(parents=True, exist_ok=True)
+    (state.STATE_DIR / "README.md").write_text("\n".join(text) + "\n")

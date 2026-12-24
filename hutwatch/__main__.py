@@ -56,7 +56,11 @@ def _run(a, notifier: Notifier, test: bool) -> int:
         status.write()
         return 0
     from . import fast
-    return fast.run(notifier, test_alert=test, only=set(a.only) if a.only else None)
+    rc = fast.run(notifier, test_alert=test, only=set(a.only) if a.only else None)
+    if public() and not test:
+        from . import status
+        status.write_private_inventory()
+    return rc
 
 
 def main(argv: list[str] | None = None) -> int:

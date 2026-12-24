@@ -6,9 +6,8 @@ Every engine module exposes:
 
 - `night` is the check-in date; check-out is night + 1 day.
 - `fetch` has the signature of hutwatch.http.request (tests pass a fake).
-- Ask the engine for exactly `guests` people for that one night. If the engine
-  refuses a 1-night stay, query a longer window and read the per-night result
-  for `night`; return MIN_STAY only if no per-night answer can be obtained.
+- Ask for exactly `guests` people for that one night. If the engine only
+  offers a longer stay, return MIN_STAY. Never count that as an exact match.
 - Raise hutwatch.http.FetchError (or let any exception escape) on failure; the
   runner counts it toward the consecutive-failure alert.
 - Read-only: never create carts, holds, reservations or submit enquiry forms.
@@ -25,7 +24,7 @@ from typing import Any
 class Status(str, enum.Enum):
     AVAILABLE = "available"  # >= guests beds bookable for the night (any room type)
     FULL = "full"            # engine answered: not enough beds for guests
-    MIN_STAY = "min_stay"    # engine refused because of a minimum-stay rule, no per-night info
+    MIN_STAY = "min_stay"    # the requested one-night stay is restricted
     CLOSED = "closed"        # hut closed / night not sellable at all
     UNKNOWN = "unknown"      # engine answered but the answer could not be classified
 

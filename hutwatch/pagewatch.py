@@ -40,7 +40,7 @@ def run(notifier: Notifier, test_alert: bool = False, schedule: str | None = Non
         log(f"{today} is after {STOP_AFTER}: page watch finished, doing nothing.")
         return 0
     schedule = (schedule if schedule is not None else os.environ.get("SCHEDULE", "")).strip()
-    if schedule and not test_alert:
+    if schedule and not test_alert and os.environ.get("FORCE_PAGES") != "true":
         ago = state.minutes_since((state.load(STATE_FILE).get("last_run") or {}).get("at"))
         if ago is not None and 0 <= ago < BACKUP_GAP_MIN:
             plog(f"skipped page checks: backup schedule, last run under {BACKUP_GAP_MIN} min ago")
@@ -55,6 +55,7 @@ def run(notifier: Notifier, test_alert: bool = False, schedule: str | None = Non
                        "Test alert from the page watch (manual run). If you got this, issue "
                        "alerts work.\n\n" + booking_email(h.email_to))
         notifier.telegram("TEST: hut page watch alert works.")
+        return 0
 
     rows = tracker.load_or_warn()
     st = state.load(STATE_FILE)

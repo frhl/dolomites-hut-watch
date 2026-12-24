@@ -9,6 +9,10 @@ on:
     - cron: "17 */4 * * *"   # backup only
   workflow_dispatch:
     inputs:
+      force:
+        description: "Refresh the selected pages even if they ran recently"
+        type: boolean
+        default: false
       test_alert:
         description: "Send a test alert (ntfy + GitHub issue/Telegram if configured)"
         type: boolean
@@ -68,6 +72,7 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TEST_ALERT: ${{ inputs.test_alert }}
           SCHEDULE: ${{ github.event.schedule || 'dispatch' }}
+          FORCE_PAGES: ${{ inputs.force }}
           HUTWATCH_PUBLIC_LOG: "1"
           HUTWATCH_ISSUES: "off"
         run: python -m hutwatch pages
@@ -79,5 +84,7 @@ jobs:
         env:
           HUTWATCH_PUBLIC_LOG: "1"
         run: |
+          # A concurrent inventory run may have published newer state since checkout.
+          git -C private pull -q --ff-only
           python -m hutwatch status
           scripts/commit_state.sh . "status $(date -u +%FT%TZ)" STATUS.md
