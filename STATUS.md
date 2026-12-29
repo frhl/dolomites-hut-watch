@@ -4,15 +4,15 @@ Health snapshot from the last page check. Check the generation time first. Resul
 and page text stay in a private repository. This page shows when the checks
 ran and whether they worked. See [CHECKERS.md](CHECKERS.md).
 
-Generated: 2026-12-29 04:28 UTC
+Generated: 2026-12-29 08:19 UTC
 
 | Watch | Last run (UTC) |
 |---|---|
-| page-watch (every 4 h) | 2026-12-29 04:28 |
-| cancellation-watch (every 15 min) | 2026-12-29 04:27 |
-| Nuvolau watch (target every 5 min) | 2026-12-29 04:27 |
+| page-watch (every 4 h) | 2026-12-29 08:19 |
+| cancellation-watch (every 15 min) | 2026-12-29 08:19 |
+| Nuvolau watch (target every 5 min) | 2026-12-29 08:19 |
 
 | Night | Check | Run by | Status |
 |---|---|---|---|
 | - | Selected checks | cancellation-watch | some checks failing |
-| - | Selected checks | page-watch | some checks failing |
+| - | Selected checks | page-watch | OK |
